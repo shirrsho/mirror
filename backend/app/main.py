@@ -16,6 +16,10 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+
+import os
 
 from fastapi import HTTPException
 from pydantic import BaseModel
@@ -23,7 +27,7 @@ from pydantic import BaseModel
 from . import db
 from .bodylang import analyze_frame
 from .config import get_settings
-from .llm import evaluate, next_question, provider_status
+from .llm import evaluate, next_question, provider_status, reset_provider
 from .metrics import compute_metrics, metrics_to_dict
 from .transcription import transcribe_audio
 
@@ -130,41 +134,41 @@ class SaveSessionRequest(BaseModel):
 
 
 @api.post("/sessions")
-async def save_session_endpoint(req: SaveSessionRequest) -> dict:
-    return await db.save_session(req.userId, req.session)
+def save_session_endpoint(req: SaveSessionRequest) -> dict:
+    return db.save_session(req.userId, req.session)
 
 
 @api.get("/sessions")
-async def list_sessions_endpoint(
+def list_sessions_endpoint(
     userId: str,
     type: Optional[str] = None,
     pressure: Optional[str] = None,
 ) -> list:
-    return await db.list_sessions(userId, type, pressure)
+    return db.list_sessions(userId, type, pressure)
 
 
 @api.get("/sessions/export")
-async def export_sessions_endpoint(userId: str) -> list:
-    return await db.export_sessions(userId)
+def export_sessions_endpoint(userId: str) -> list:
+    return db.export_sessions(userId)
 
 
 @api.delete("/sessions")
-async def delete_all_sessions_endpoint(userId: str) -> dict:
-    count = await db.delete_all_sessions(userId)
+def delete_all_sessions_endpoint(userId: str) -> dict:
+    count = db.delete_all_sessions(userId)
     return {"deleted": count}
 
 
 @api.get("/sessions/{session_id}")
-async def get_session_endpoint(session_id: str) -> dict:
-    doc = await db.get_session(session_id)
+def get_session_endpoint(session_id: str) -> dict:
+    doc = db.get_session(session_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Session not found")
     return doc
 
 
 @api.delete("/sessions/{session_id}")
-async def delete_session_endpoint(session_id: str) -> dict:
-    ok = await db.delete_session(session_id)
+def delete_session_endpoint(session_id: str) -> dict:
+    ok = db.delete_session(session_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Session not found")
     return {"deleted": True}
@@ -178,7 +182,25 @@ def system_status() -> dict:
         "aiProvider": provider_status()["provider"],
         "groqModel": s.groq_model if s.groq_api_key else None,
         "whisperModel": s.whisper_model,
+        "hasGroqKey": bool(s.groq_api_key),
         "version": s.version,
+    }
+
+
+class ConfigRequest(BaseModel):
+    groqApiKey: Optional[str] = None
+
+
+@api.post("/config")
+def set_config(req: ConfigRequest) -> dict:
+    """Persist a Groq API key entered in Settings and reload the AI provider."""
+    s = get_settings()
+    if req.groqApiKey is not None:
+        s.save_runtime(groq_api_key=req.groqApiKey)
+        reset_provider()
+    return {
+        "aiProvider": provider_status()["provider"],
+        "hasGroqKey": bool(s.groq_api_key),
     }
 
 
@@ -199,3 +221,24 @@ async def ws_analyze(ws: WebSocket) -> None:
             await ws.send_json(metrics)
     except WebSocketDisconnect:
         pass
+
+
+# --- Serve the built SPA (desktop / production) ------------------------------
+# When a built frontend exists, serve it from the same origin as the API so the
+# packaged app needs no dev server or proxy. Registered last so /api/* wins.
+_static = os.path.abspath(settings.static_dir)
+if os.path.isdir(_static):
+    _assets = os.path.join(_static, "assets")
+    if os.path.isdir(_assets):
+        app.mount("/assets", StaticFiles(directory=_assets), name="assets")
+
+    _index = os.path.join(_static, "index.html")
+
+    @app.get("/{full_path:path}")
+    def spa(full_path: str):
+        # Serve a real file if it exists (favicon, icons, …); otherwise the SPA
+        # entrypoint so client-side routes (/history, /settings) resolve.
+        candidate = os.path.join(_static, full_path)
+        if full_path and os.path.isfile(candidate):
+            return FileResponse(candidate)
+        return FileResponse(_index)

@@ -35,16 +35,36 @@ export default function SettingsScreen() {
     aiProvider: string
     groqModel: string | null
     whisperModel: string
+    hasGroqKey: boolean
     version: string
   } | null>(null)
   const [cams, setCams] = useState<DeviceInfo[]>([])
   const [mics, setMics] = useState<DeviceInfo[]>([])
   const [devMsg, setDevMsg] = useState('')
   const [dataMsg, setDataMsg] = useState('')
+  const [groqKey, setGroqKey] = useState('')
+  const [keyMsg, setKeyMsg] = useState('')
 
   useEffect(() => {
     api.systemStatus().then(setStatus).catch(() => {})
   }, [])
+
+  async function saveGroqKey() {
+    setKeyMsg('Saving…')
+    try {
+      const res = await api.setConfig(groqKey.trim())
+      setGroqKey('')
+      setKeyMsg(
+        res.aiProvider === 'groq'
+          ? 'Saved — AI is now using Groq.'
+          : 'Saved, but the key looks empty/invalid (still on mock).',
+      )
+      const s = await api.systemStatus()
+      setStatus(s)
+    } catch {
+      setKeyMsg('Could not save the key.')
+    }
+  }
 
   async function detectDevices() {
     setDevMsg('Requesting permission…')
@@ -230,10 +250,42 @@ export default function SettingsScreen() {
           value={status ? `Whisper (${status.whisperModel})` : '…'}
         />
         <InfoRow label="Body language" value="MediaPipe FaceLandmarker" />
-        <p className="pt-1 text-xs text-slate-500">
-          To switch AI backend or Whisper model, edit <code>backend/.env</code>{' '}
-          and restart the backend.
-        </p>
+
+        {/* Groq key entry — needed by the desktop app, which ships no secret. */}
+        <div className="border-t border-ink-700 pt-3">
+          <label className="label" htmlFor="groq-key">
+            Groq API key {status?.hasGroqKey && '(a key is set)'}
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="groq-key"
+              type="password"
+              className="field"
+              placeholder={status?.hasGroqKey ? '•••• set — enter a new key to replace' : 'gsk_…'}
+              value={groqKey}
+              onChange={(e) => setGroqKey(e.target.value)}
+              data-testid="groq-key-input"
+            />
+            <button
+              className="btn-primary shrink-0"
+              onClick={saveGroqKey}
+              disabled={!groqKey.trim()}
+              data-testid="save-groq-key"
+            >
+              Save key
+            </button>
+          </div>
+          {keyMsg && (
+            <p className="mt-1 text-xs text-slate-400" data-testid="key-msg">
+              {keyMsg}
+            </p>
+          )}
+          <p className="mt-1 text-xs text-slate-500">
+            Free key from console.groq.com/keys. Stored locally; enables adaptive
+            questions and AI grading. Without it, questions fall back to a basic
+            built-in set.
+          </p>
+        </div>
       </div>
 
       {/* Data */}

@@ -21,3 +21,14 @@ backend/.env
 
 # MediaPipe model (downloaded, not committed)
 backend/models/
+
+# SQLite data
+backend/data/
+
+# Electron
+desktop/node_modules/
+desktop/dist/
+
+# PyInstaller build artifacts
+backend/build/
+backend/dist/

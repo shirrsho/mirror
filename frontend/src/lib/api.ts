@@ -127,6 +127,13 @@ export const api = {
       aiProvider: string
       groqModel: string | null
       whisperModel: string
+      hasGroqKey: boolean
       version: string
     }>('/system-status'),
+
+  setConfig: (groqApiKey: string) =>
+    request<{ aiProvider: string; hasGroqKey: boolean }>('/config', {
+      method: 'POST',
+      body: JSON.stringify({ groqApiKey }),
+    }),
 }

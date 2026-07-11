@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 import math
 import os
+import sys
 import threading
 
 import numpy as np
@@ -25,7 +26,18 @@ import mediapipe as mp
 from mediapipe.tasks.python import vision
 from mediapipe.tasks.python.core.base_options import BaseOptions
 
-MODEL_PATH = os.path.join(os.path.dirname(__file__), "..", "models", "face_landmarker.task")
+
+def _resolve_model_path() -> str:
+    # In a PyInstaller bundle the model is unpacked under _MEIPASS/models.
+    if getattr(sys, "frozen", False):
+        base = getattr(sys, "_MEIPASS", os.path.dirname(__file__))
+        return os.path.join(base, "models", "face_landmarker.task")
+    return os.path.join(
+        os.path.dirname(__file__), "..", "models", "face_landmarker.task"
+    )
+
+
+MODEL_PATH = _resolve_model_path()
 
 # Thresholds for calling a frame "eye contact" (tuned to be forgiving).
 YAW_THRESH_DEG = 18.0

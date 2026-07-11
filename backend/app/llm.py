@@ -336,6 +336,13 @@ def evaluate(payload: dict[str, Any]) -> dict:
         return MockProvider().evaluate(payload)
 
 
+def reset_provider() -> None:
+    """Drop the cached provider so the next call re-reads settings (e.g. after
+    a Groq key is entered in Settings)."""
+    global _provider
+    _provider = None
+
+
 def provider_status() -> dict:
     provider = get_provider()
     return {"provider": provider.name}

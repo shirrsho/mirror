@@ -37,6 +37,34 @@ npm run dev
 
 Open http://localhost:5173.
 
+## Desktop app (macOS)
+
+A self-contained `.app` / `.dmg` — SQLite storage (no MongoDB), the Python
+backend bundled with PyInstaller, and the UI served by the backend inside an
+Electron shell. No Python, database, or dev server required to run it.
+
+Build it:
+
+```bash
+# 1. build the UI
+cd frontend && npm run build && cd ..
+
+# 2. bundle the backend into a standalone binary (needs the venv from above)
+cd backend && ./.venv/bin/pip install pyinstaller && \
+  ./.venv/bin/pyinstaller mirror-backend.spec --noconfirm && cd ..
+
+# 3. package the Mac app + dmg
+cd desktop && npm install && npm run dist
+# → desktop/dist/Mirror-<version>-arm64.dmg and dist/mac-arm64/Mirror.app
+```
+
+Run in dev (Electron window against the venv backend): `cd desktop && npm start`.
+
+**Groq key:** the bundle ships no secret. Open **Settings → Groq API key**,
+paste a free key from console.groq.com/keys, and Save — it's stored locally and
+enables adaptive questions + AI grading. Without it, questions use a basic
+built-in set. The app is unsigned; first launch may need right-click → Open.
+
 ## Build milestones — all complete ✅
 
 - **M0 — Scaffold** — front end + back end + health check

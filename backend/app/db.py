@@ -1,27 +1,78 @@
-"""MongoDB persistence for sessions (M6).
+"""SQLite persistence for sessions (desktop build).
 
-Stores only text + numbers (never video/audio), so a session doc stays tiny and
-well inside the free tier. The frontend posts the full SessionResult; we flatten
-it into a document plus a precomputed `summary` for cheap history/trend lists.
+Replaces the earlier MongoDB layer with a zero-install embedded database so the
+packaged .app has nothing external to run. The public API and stored shape are
+unchanged, so History / trends / detail all behave identically.
+
+Only text + numbers are stored (never video/audio). Each session is one row:
+a few queryable columns for the history list plus the full JSON blob.
 """
 from __future__ import annotations
 
+import json
+import os
+import sqlite3
+import threading
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from motor.motor_asyncio import AsyncIOMotorClient
-
 from .config import get_settings
 
-_client: Optional[AsyncIOMotorClient] = None
+_lock = threading.Lock()
+_initialized = False
 
 
-def get_db():
-    global _client
-    if _client is None:
-        s = get_settings()
-        _client = AsyncIOMotorClient(s.mongodb_uri, serverSelectionTimeoutMS=3000)
-    return _client[get_settings().mongodb_db]
+def _db_path() -> str:
+    path = get_settings().sqlite_path
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    return path
+
+
+def _connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(_db_path(), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    return conn
+
+
+def _ensure_schema() -> None:
+    global _initialized
+    if _initialized:
+        return
+    with _lock:
+        if _initialized:
+            return
+        conn = _connect()
+        try:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sessions (
+                    id          TEXT PRIMARY KEY,
+                    userId      TEXT NOT NULL,
+                    startedAt   TEXT,
+                    endedAt     TEXT,
+                    createdAt   TEXT,
+                    type        TEXT,
+                    pressure    TEXT,
+                    durationSec REAL,
+                    stoppedEarly INTEGER,
+                    summary     TEXT,
+                    data        TEXT
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sessions_user "
+                "ON sessions(userId, startedAt DESC)"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        _initialized = True
+
+
+# --- Summary rollup (unchanged behavior) ------------------------------------
 
 
 def _content_score(session: dict) -> Optional[float]:
@@ -29,13 +80,10 @@ def _content_score(session: dict) -> Optional[float]:
     if not ev or not ev.get("content"):
         return None
     scores = [c.get("score", 0) for c in ev["content"].values()]
-    if not scores:
-        return None
-    return round(sum(scores) / len(scores), 1)
+    return round(sum(scores) / len(scores), 1) if scores else None
 
 
 def compute_summary(session: dict) -> dict:
-    """Small denormalized rollup for history cards and trend charts."""
     questions = session.get("questions", [])
     done = [q for q in questions if q.get("transcriptionStatus") == "done"]
     words = sum(q.get("wordCount", 0) or 0 for q in done)
@@ -51,80 +99,135 @@ def compute_summary(session: dict) -> dict:
     }
 
 
-def _clean(doc: dict) -> dict:
-    doc = dict(doc)
-    doc["id"] = str(doc.pop("_id"))
-    return doc
+# --- Operations --------------------------------------------------------------
 
 
-async def save_session(user_id: str, session: dict) -> dict:
-    doc = {
-        "userId": user_id,
-        "createdAt": datetime.now(timezone.utc).isoformat(),
-        "summary": compute_summary(session),
-        **session,
+def save_session(user_id: str, session: dict) -> dict:
+    _ensure_schema()
+    session_id = uuid.uuid4().hex
+    now = datetime.now(timezone.utc).isoformat()
+    config = session.get("config", {}) or {}
+    summary = compute_summary(session)
+    conn = _connect()
+    try:
+        conn.execute(
+            """
+            INSERT INTO sessions
+                (id, userId, startedAt, endedAt, createdAt, type, pressure,
+                 durationSec, stoppedEarly, summary, data)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                session_id,
+                user_id,
+                session.get("startedAt"),
+                session.get("endedAt"),
+                now,
+                config.get("type"),
+                config.get("pressure"),
+                session.get("durationSec"),
+                1 if session.get("stoppedEarly") else 0,
+                json.dumps(summary),
+                json.dumps(session),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return {"id": session_id}
+
+
+def _row_to_list_item(row: sqlite3.Row) -> dict:
+    data = json.loads(row["data"])
+    return {
+        "id": row["id"],
+        "startedAt": row["startedAt"],
+        "endedAt": row["endedAt"],
+        "durationSec": row["durationSec"],
+        "stoppedEarly": bool(row["stoppedEarly"]),
+        "config": data.get("config", {}),
+        "summary": json.loads(row["summary"]) if row["summary"] else {},
     }
-    result = await get_db().sessions.insert_one(doc)
-    return {"id": str(result.inserted_id)}
 
 
-async def list_sessions(
+def list_sessions(
     user_id: str,
     interview_type: Optional[str] = None,
     pressure: Optional[str] = None,
 ) -> list[dict]:
-    query: dict[str, Any] = {"userId": user_id}
+    _ensure_schema()
+    clauses = ["userId = ?"]
+    params: list[Any] = [user_id]
     if interview_type:
-        query["config.type"] = interview_type
+        clauses.append("type = ?")
+        params.append(interview_type)
     if pressure:
-        query["config.pressure"] = pressure
-    projection = {
-        "startedAt": 1,
-        "endedAt": 1,
-        "durationSec": 1,
-        "stoppedEarly": 1,
-        "config": 1,
-        "summary": 1,
-    }
-    cursor = (
-        get_db()
-        .sessions.find(query, projection)
-        .sort("startedAt", -1)
-        .limit(500)
-    )
-    return [_clean(d) async for d in cursor]
-
-
-async def export_sessions(user_id: str) -> list[dict]:
-    """Full session docs for the user (for JSON export)."""
-    cursor = get_db().sessions.find({"userId": user_id}).sort("startedAt", -1)
-    return [_clean(d) async for d in cursor]
-
-
-async def delete_all_sessions(user_id: str) -> int:
-    result = await get_db().sessions.delete_many({"userId": user_id})
-    return result.deleted_count
-
-
-async def get_session(session_id: str) -> Optional[dict]:
-    from bson import ObjectId
-    from bson.errors import InvalidId
-
+        clauses.append("pressure = ?")
+        params.append(pressure)
+    where = " AND ".join(clauses)
+    conn = _connect()
     try:
-        oid = ObjectId(session_id)
-    except (InvalidId, TypeError):
+        rows = conn.execute(
+            f"SELECT id, startedAt, endedAt, durationSec, stoppedEarly, summary, data "
+            f"FROM sessions WHERE {where} ORDER BY startedAt DESC LIMIT 500",
+            params,
+        ).fetchall()
+    finally:
+        conn.close()
+    return [_row_to_list_item(r) for r in rows]
+
+
+def export_sessions(user_id: str) -> list[dict]:
+    _ensure_schema()
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT id, data FROM sessions WHERE userId = ? ORDER BY startedAt DESC",
+            (user_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    result = []
+    for r in rows:
+        doc = json.loads(r["data"])
+        doc["id"] = r["id"]
+        result.append(doc)
+    return result
+
+
+def delete_all_sessions(user_id: str) -> int:
+    _ensure_schema()
+    conn = _connect()
+    try:
+        cur = conn.execute("DELETE FROM sessions WHERE userId = ?", (user_id,))
+        conn.commit()
+        return cur.rowcount
+    finally:
+        conn.close()
+
+
+def get_session(session_id: str) -> Optional[dict]:
+    _ensure_schema()
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT id, data FROM sessions WHERE id = ?", (session_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
         return None
-    doc = await get_db().sessions.find_one({"_id": oid})
-    return _clean(doc) if doc else None
+    doc = json.loads(row["data"])
+    doc["id"] = row["id"]
+    return doc
 
 
-async def delete_session(session_id: str) -> bool:
-    from bson import ObjectId
-    from bson.errors import InvalidId
-
+def delete_session(session_id: str) -> bool:
+    _ensure_schema()
+    conn = _connect()
     try:
-        oid = ObjectId(session_id)
-    except (InvalidId, TypeError):
-        return False
-    result = await get_db().sessions.delete_one({"_id": oid})
-    return result.deleted_count > 0
+        cur = conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
