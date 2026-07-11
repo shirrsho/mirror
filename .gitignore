@@ -1,0 +1,23 @@
+# Node
+node_modules/
+frontend/dist/
+*.log
+
+# Python
+backend/.venv/
+__pycache__/
+*.pyc
+
+# Env / secrets
+.env
+backend/.env
+
+# OS
+.DS_Store
+
+# Source docs (keep local, not part of the app build)
+*.xlsx
+*.docx
+
+# MediaPipe model (downloaded, not committed)
+backend/models/
