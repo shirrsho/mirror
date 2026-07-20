@@ -222,6 +222,95 @@ def get_session(session_id: str) -> Optional[dict]:
     return doc
 
 
+CONTENT_DIMS = ["relevance", "structure", "clarity", "filler", "specificity"]
+
+
+def history_stats(user_id: str) -> dict:
+    """Aggregate a user's sessions for the insights summary."""
+    sessions = export_sessions(user_id)  # newest first
+    sessions = list(reversed(sessions))  # chronological
+    n = len(sessions)
+    if n == 0:
+        return {"count": 0}
+
+    def _avg(vals):
+        vals = [v for v in vals if v is not None]
+        return round(sum(vals) / len(vals), 1) if vals else None
+
+    summaries = [s.get("summary") or compute_summary(s) for s in sessions]
+    content = [s.get("contentScore") for s in summaries]
+    eye = [s.get("eyeContactPct") for s in summaries]
+    filler = [s.get("fillerRate") for s in summaries]
+    wpm = [s.get("avgWpm") for s in summaries]
+
+    # Per-dimension averages from evaluations.
+    dim_totals = {d: [] for d in CONTENT_DIMS}
+    top3_all: list[str] = []
+    type_counts: dict[str, int] = {}
+    for s in sessions:
+        t = (s.get("config") or {}).get("type")
+        if t:
+            type_counts[t] = type_counts.get(t, 0) + 1
+        ev = s.get("evaluation") or {}
+        c = ev.get("content") or {}
+        for d in CONTENT_DIMS:
+            item = c.get(d) or {}
+            if isinstance(item.get("score"), (int, float)):
+                dim_totals[d].append(item["score"])
+        for t3 in ev.get("top3") or []:
+            if t3:
+                top3_all.append(t3)
+
+    dim_avgs = {d: _avg(v) for d, v in dim_totals.items()}
+    ranked_dims = sorted(
+        [(d, a) for d, a in dim_avgs.items() if a is not None], key=lambda x: x[1]
+    )
+
+    def _first_last(vals):
+        vals = [v for v in vals if v is not None]
+        return (vals[0], vals[-1]) if vals else (None, None)
+
+    c_first, c_last = _first_last(content)
+    e_first, e_last = _first_last(eye)
+
+    return {
+        "count": n,
+        "dateRange": [sessions[0].get("startedAt"), sessions[-1].get("startedAt")],
+        "typeCounts": type_counts,
+        "contentAvg": _avg(content),
+        "contentTrend": (
+            round(c_last - c_first, 1)
+            if c_first is not None and c_last is not None
+            else None
+        ),
+        "dimensionAvgs": dim_avgs,
+        "weakestDimensions": [d for d, _ in ranked_dims[:2]],
+        "strongestDimensions": [d for d, _ in reversed(ranked_dims[-2:])],
+        "eyeContactAvg": _avg(eye),
+        "eyeContactTrend": (
+            round(e_last - e_first, 1)
+            if e_first is not None and e_last is not None
+            else None
+        ),
+        "fillerRateAvg": _avg(filler),
+        "avgWpm": _avg(wpm),
+        "recurringTop3": _top_counts(top3_all, 5),
+    }
+
+
+def _top_counts(items: list[str], k: int) -> list[str]:
+    counts: dict[str, int] = {}
+    for it in items:
+        key = it.strip().lower()
+        counts[key] = counts.get(key, 0) + 1
+    # Return the original-cased first occurrence, most frequent first.
+    seen: dict[str, str] = {}
+    for it in items:
+        seen.setdefault(it.strip().lower(), it.strip())
+    ranked = sorted(counts.items(), key=lambda x: -x[1])
+    return [seen[k2] for k2, _ in ranked[:k]]
+
+
 def delete_session(session_id: str) -> bool:
     _ensure_schema()
     conn = _connect()

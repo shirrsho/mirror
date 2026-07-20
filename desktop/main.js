@@ -122,6 +122,9 @@ app.whenReady().then(async () => {
 
   try {
     await startBackend()
+    // Clear the HTTP cache so an updated build never serves a stale index.html
+    // (the app is local, so this is cheap and guarantees fresh UI each launch).
+    await session.defaultSession.clearCache()
     createWindow()
   } catch (err) {
     console.error('Failed to start backend:', err)

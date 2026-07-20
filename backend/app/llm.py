@@ -7,6 +7,7 @@ key). evaluate() for the scored report lands in M5.
 from __future__ import annotations
 
 import json
+import random
 from typing import Any
 
 from .config import get_settings
@@ -35,39 +36,186 @@ PERSONAS: dict[str, str] = {
 }
 
 TYPE_FLAVORS: dict[str, str] = {
-    "general": "general behavioral questions (strengths, teamwork, conflict, failure)",
-    "software": "software-engineering behavioral plus light technical/role questions",
-    "hr": "HR/screening questions (motivation, availability, why this company)",
-    "custom": "questions tailored to the pasted role",
+    "general": (
+        "behavioral and situational questions that probe leadership, conflict, "
+        "failure, ownership and judgment — always pressing for concrete specifics"
+    ),
+    "software": (
+        "a rigorous software-engineering interview. Mix behavioral with genuinely "
+        "HARD technical questions: data structures & algorithms (with complexity "
+        "trade-offs), system design and scalability, concurrency, databases and "
+        "indexing, API and schema design trade-offs, debugging tricky production "
+        "issues, testing strategy, and language/framework internals. Ask the kind "
+        "of deep, specific questions a senior engineer would ask in a real onsite"
+    ),
+    "hr": (
+        "HR/screening questions: motivation, fit, availability, salary "
+        "expectations, and situational judgment"
+    ),
+    "cse_lecturer": (
+        "a technical interview for a Computer Science lecturer position at a "
+        "university. Assess BOTH deep CS subject knowledge (data structures & "
+        "algorithms, operating systems, DBMS, computer networks, theory of "
+        "computation, compilers, computer architecture, AI/ML) AND teaching "
+        "ability (pedagogy, curriculum and assessment design, explaining hard "
+        "concepts to undergrads, handling struggling students, research and "
+        "publications). Alternate between rigorous technical questions and "
+        "teaching/academic questions"
+    ),
+    "custom": (
+        "questions for the exact role described below. Interview as a seasoned "
+        "expert in THAT specific field would — ask the hard technical, domain, "
+        "and craft-specific questions real interviewers in that profession use "
+        "(e.g. for a lecturer: pedagogy, curriculum and assessment design, "
+        "handling difficult students, subject-matter depth, and research)"
+    ),
 }
 
-# Static fallback questions if the model errors mid-interview.
-FALLBACK_QUESTIONS = [
-    "Tell me about yourself.",
-    "Walk me through a project you're proud of.",
-    "Tell me about a time you faced a difficult challenge.",
-    "What's a weakness you're actively working on?",
-    "Why are you interested in this role?",
-    "Where do you see yourself growing next?",
-]
+# Topic pools used to inject randomness so each session opens differently and
+# roams across varied areas rather than repeating the same predictable question.
+TOPIC_POOLS: dict[str, list[str]] = {
+    "general": [
+        "leadership under pressure", "resolving conflict", "a costly failure",
+        "navigating ambiguity", "influencing without authority", "prioritization",
+        "receiving hard feedback", "mentoring someone", "a risky decision",
+        "disagreeing with a boss", "owning a mistake", "motivating a team",
+    ],
+    "software": [
+        "algorithms & complexity", "system design & scalability",
+        "concurrency & race conditions", "databases & indexing",
+        "API & schema design trade-offs", "debugging a production incident",
+        "testing strategy", "security & auth", "caching", "networking & protocols",
+        "distributed systems & consistency", "performance optimization",
+        "refactoring legacy code", "CI/CD & rollbacks", "observability & logging",
+        "a data-structure deep dive", "memory management", "rate limiting",
+    ],
+    "hr": [
+        "motivation & fit", "salary expectations", "availability & notice",
+        "strengths and weaknesses", "why this company", "a workplace conflict",
+        "career goals", "handling rejection", "team culture fit",
+    ],
+    "cse_lecturer": [
+        "explaining time/space complexity to beginners", "designing a DSA course",
+        "operating systems: scheduling or deadlocks", "DBMS: normalization or indexing",
+        "computer networks: TCP vs UDP or congestion control",
+        "theory of computation or automata", "compilers or language design",
+        "AI/ML fundamentals", "assessment and exam design", "academic integrity / plagiarism",
+        "handling a struggling or disengaged student", "your research agenda",
+        "using technology in the classroom", "mentoring final-year projects",
+        "computer architecture / pipelining", "keeping curriculum industry-relevant",
+    ],
+}
+
+
+def _variety_hint(interview_type: str, asked: int) -> str:
+    pool = TOPIC_POOLS.get(interview_type)
+    if not pool:
+        return ""
+    picks = random.sample(pool, min(3, len(pool)))
+    if asked == 0:
+        return (
+            "For variety, DO NOT open with a predictable question. This session, "
+            f"open from one of these fresh angles (pick one): {', '.join(picks)}."
+        )
+    return f"For variety, consider drawing your next question from: {', '.join(picks)}."
+
+# Difficulty guidance scales with the pressure level.
+DIFFICULTY: dict[str, str] = {
+    "supportive": (
+        "Keep difficulty moderate and build the candidate up, but still ask real, "
+        "role-specific questions — not soft filler."
+    ),
+    "neutral": "Ask standard-to-challenging questions a real interviewer would use.",
+    "cold": (
+        "Ask hard, probing questions. Challenge assumptions and push relentlessly "
+        "for depth, precision and correctness."
+    ),
+    "brutal": (
+        "Ask very hard, expertise-level and edge-case 'gotcha' questions. Expose "
+        "gaps, challenge every vague or hand-wavy answer, and keep raising the bar."
+    ),
+}
+
+# Type-aware fallback questions used only when the model is unavailable.
+TYPE_FALLBACKS: dict[str, list[str]] = {
+    "general": [
+        "Tell me about yourself and what you're best at.",
+        "Describe a time you led through a serious conflict. What did you do?",
+        "Walk me through your biggest professional failure and what changed after.",
+        "Tell me about a decision you made with incomplete information.",
+        "When have you pushed back on a manager or stakeholder? What happened?",
+        "What's the hardest feedback you've received, and how did you act on it?",
+    ],
+    "software": [
+        "Design a URL shortener that handles 10k requests/sec. Walk me through it.",
+        "How would you detect and fix a memory leak in a long-running service?",
+        "Explain how you'd design the schema and indexes for a high-write feed.",
+        "Given a slow SQL query in production, how do you diagnose and fix it?",
+        "How do you prevent race conditions when two requests update the same row?",
+        "Compare a hash map and a balanced tree — when would you pick each and why?",
+        "How would you design an idempotent payment API? What can go wrong?",
+        "Describe your testing strategy for a service you can't afford to break.",
+    ],
+    "hr": [
+        "Why do you want this role specifically, and why now?",
+        "What are your salary expectations and notice period?",
+        "Tell me about a conflict with a coworker and how you resolved it.",
+        "How would your last manager describe your weaknesses?",
+        "Why should we move forward with you over other candidates?",
+    ],
+    "cse_lecturer": [
+        "How would you explain Big-O notation to first-year students with no maths background?",
+        "Derive the average-case complexity of quicksort and explain where it degrades.",
+        "How do deadlocks arise, and what are the four Coffman conditions?",
+        "Explain database normalization up to 3NF with a concrete example.",
+        "Compare TCP and UDP — when would you teach students to use each?",
+        "How would you design a semester-long data-structures course and its assessments?",
+        "A student consistently fails your exams but attends every class — how do you help?",
+        "What is your current research focus and how does it inform your teaching?",
+        "Prove that the halting problem is undecidable, at a level a 3rd-year could follow.",
+        "How do you keep your curriculum relevant to what industry actually uses?",
+    ],
+    "custom": [
+        "Why are you a strong fit for this specific role?",
+        "Describe the hardest problem you've solved in this field.",
+        "Walk me through a project that shows real depth in this domain.",
+        "Where do you disagree with common practice in your field, and why?",
+        "What would you do in your first 90 days in this role?",
+    ],
+}
+
+
+def _fallback_question(interview_type: str, asked: int) -> str:
+    bank = TYPE_FALLBACKS.get(interview_type, TYPE_FALLBACKS["general"])
+    return bank[asked % len(bank)]
 
 
 def _system_prompt(interview_type: str, pressure: str, custom_role: str | None) -> str:
     persona = PERSONAS.get(pressure, PERSONAS["neutral"])
     flavor = TYPE_FLAVORS.get(interview_type, TYPE_FLAVORS["general"])
+    difficulty = DIFFICULTY.get(pressure, DIFFICULTY["neutral"])
     role_line = (
-        f"\nThe candidate is interviewing for this role:\n{custom_role.strip()}\n"
+        f"\nThe candidate is interviewing for this exact role — tailor every "
+        f"question to it:\n{custom_role.strip()}\n"
         if interview_type == "custom" and custom_role and custom_role.strip()
         else ""
     )
     return (
-        "You are conducting a realistic mock job interview to help someone "
-        "practice. You focus on " + flavor + ".\n"
+        "You are an expert interviewer conducting a realistic, challenging mock "
+        "interview to help someone genuinely prepare. You specialize in " + flavor
+        + ".\n"
         f"Your interviewer persona: {persona}\n" + role_line + "\n"
         "Rules:\n"
-        "- Ask exactly ONE question at a time, 1-2 sentences, no preamble.\n"
-        "- Use the candidate's previous answer to decide: drill in with a sharp "
-        "follow-up, or move to a fresh area.\n"
+        "- Ask ONE question at a time, 1-3 sentences, no preamble or pleasantries.\n"
+        "- Be SPECIFIC to this role and domain. Never ask generic filler that "
+        "could apply to any job — ask what a real expert interviewer for THIS "
+        "role would actually ask.\n"
+        "- Mix behavioral with hard technical/domain questions, and include "
+        "genuinely difficult, expertise-level questions.\n"
+        "- Progressively raise the difficulty as the interview goes on.\n"
+        f"- {difficulty}\n"
+        "- Use the candidate's previous answer to drill in with a sharp, specific "
+        "follow-up, or move to a new area.\n"
         "- Never repeat a question you already asked.\n"
         "- Match your persona's tone exactly.\n"
         'Respond ONLY with JSON of the form: {"question": str, "is_followup": '
@@ -90,9 +238,10 @@ def _user_prompt(payload: dict[str, Any]) -> str:
         ask = "Generate your opening question."
     else:
         ask = "Generate the next question (a follow-up or a new area)."
+    variety = _variety_hint(payload.get("interview_type", "general"), asked)
     return (
         f"Questions asked so far: {asked}. Time remaining: ~{remaining}s.\n"
-        f"Conversation so far:\n{convo}\n\n{ask}"
+        f"Conversation so far:\n{convo}\n\n{variety}\n{ask}".strip()
     )
 
 
@@ -106,6 +255,7 @@ class MockProvider:
         history = payload.get("history", [])
         asked = len(history)
         pressure = payload.get("pressure", "neutral")
+        interview_type = payload.get("interview_type", "general")
         done = asked >= 6 or payload.get("remaining_sec", 1) <= 0
         # Every other turn after the first, at cold/brutal, add a probe.
         if asked > 0 and pressure in ("cold", "brutal") and asked % 2 == 1:
@@ -115,7 +265,7 @@ class MockProvider:
                 "interrupt": pressure == "brutal" and asked >= 3,
                 "done": False,
             }
-        q = FALLBACK_QUESTIONS[asked % len(FALLBACK_QUESTIONS)]
+        q = _fallback_question(interview_type, asked)
         return {"question": q, "is_followup": False, "interrupt": False, "done": done}
 
     def evaluate(self, payload: dict[str, Any]) -> dict:
@@ -157,7 +307,9 @@ class GroqProvider:
     def next_question(self, payload: dict[str, Any]) -> dict:
         resp = self._client.chat.completions.create(
             model=self._model,
-            temperature=0.7,
+            # High temperature + top_p for varied, non-repetitive questions.
+            temperature=1.0,
+            top_p=0.95,
             max_tokens=200,
             response_format={"type": "json_object"},
             messages=[
@@ -317,7 +469,9 @@ def next_question(payload: dict[str, Any]) -> dict:
     except Exception:
         asked = len(payload.get("history", []))
         return {
-            "question": FALLBACK_QUESTIONS[asked % len(FALLBACK_QUESTIONS)],
+            "question": _fallback_question(
+                payload.get("interview_type", "general"), asked
+            ),
             "is_followup": False,
             "interrupt": False,
             "done": asked >= 6,
@@ -346,3 +500,130 @@ def reset_provider() -> None:
 def provider_status() -> dict:
     provider = get_provider()
     return {"provider": provider.name}
+
+
+# --- Historical insights -----------------------------------------------------
+
+_DIM_LABEL = {
+    "relevance": "answering the actual question",
+    "structure": "structuring answers (situation → action → result)",
+    "clarity": "clarity and conciseness",
+    "filler": "reducing filler words",
+    "specificity": "concrete, specific examples",
+}
+
+_INSIGHTS_SYSTEM = (
+    "You are an encouraging but honest interview coach reviewing someone's "
+    "practice history. Given aggregate stats across their mock interviews, write "
+    "a short, motivating but specific summary and a concrete improvement plan. "
+    "Be direct about weak spots and name the strengths to keep. Base everything "
+    "on the numbers provided — don't invent specifics.\n"
+    "The stats include: contentAvg/contentTrend (out of 10), per-dimension "
+    "averages (relevance=answered the question, structure=STAR organization, "
+    "clarity=concise, filler=few filler words [higher is better], "
+    "specificity=concrete examples), eyeContactAvg/Trend (%), fillerRateAvg (%), "
+    "and avgWpm (a low pace often means freezing/long pauses on hard questions).\n"
+    "Every strength and improvement MUST be a complete, specific, human-readable "
+    "sentence with an action — NEVER a bare metric name or single word.\n"
+    'Respond ONLY with JSON: {"summary": str (2-3 sentences), "strengths": '
+    '[str, str], "improvements": [str, str, str], "focus": str (one concrete '
+    "thing to practice next)}."
+)
+
+
+def _heuristic_insights(stats: dict) -> dict:
+    strengths: list[str] = []
+    improvements: list[str] = []
+
+    eye = stats.get("eyeContactAvg")
+    eye_trend = stats.get("eyeContactTrend")
+    if eye is not None and eye >= 70:
+        strengths.append(f"Strong eye contact (avg {eye}%).")
+    elif eye is not None:
+        improvements.append(
+            f"Eye contact averages {eye}% — aim for 70%+ by looking at the camera."
+        )
+    if eye_trend and eye_trend > 0:
+        strengths.append(f"Eye contact is trending up (+{eye_trend}%).")
+
+    filler = stats.get("fillerRateAvg")
+    if filler is not None and filler <= 4:
+        strengths.append(f"Low filler-word rate ({filler}%).")
+    elif filler is not None:
+        improvements.append(f"Filler rate is {filler}% — pause instead of 'um'/'like'.")
+
+    wpm = stats.get("avgWpm")
+    if wpm is not None and wpm < 90:
+        improvements.append(
+            f"Speaking pace is slow ({wpm} wpm) — long pauses suggest you freeze on "
+            "hard questions; practise thinking out loud."
+        )
+    elif wpm is not None and wpm > 180:
+        improvements.append(f"Pace is fast ({wpm} wpm) — slow down for clarity.")
+
+    for d in stats.get("weakestDimensions", [])[:2]:
+        improvements.append(f"Work on {_DIM_LABEL.get(d, d)}.")
+    for d in stats.get("strongestDimensions", [])[:1]:
+        strengths.append(f"Good at {_DIM_LABEL.get(d, d)}.")
+
+    content = stats.get("contentAvg")
+    trend = stats.get("contentTrend")
+    trend_txt = ""
+    if trend is not None and trend != 0:
+        trend_txt = f" and {'up' if trend > 0 else 'down'} {abs(trend)} since you started"
+    summary = (
+        f"Across {stats.get('count', 0)} sessions your content score averages "
+        f"{content}/10{trend_txt}. "
+        + ("Your delivery is a relative strength. " if strengths else "")
+        + ("Focus next on the weak spots below." if improvements else "")
+    ).strip()
+
+    focus = improvements[0] if improvements else "Keep practising to build consistency."
+    return {
+        "summary": summary,
+        "strengths": strengths[:3] or ["You're showing up and practising — that's the hardest part."],
+        "improvements": improvements[:4] or ["Do a few more sessions to reveal patterns."],
+        "focus": focus,
+    }
+
+
+def summarize_history(stats: dict) -> dict:
+    """Coach-style summary of a user's history: Groq narrative, heuristic fallback."""
+    if stats.get("count", 0) < 1:
+        return {
+            "summary": "No sessions yet — complete a mock interview and your "
+            "personalized summary will appear here.",
+            "strengths": [],
+            "improvements": [],
+            "focus": "",
+            "stats": stats,
+            "provider": "none",
+        }
+
+    base = _heuristic_insights(stats)
+    provider = get_provider()
+    if isinstance(provider, GroqProvider) and stats.get("count", 0) >= 2:
+        try:
+            resp = provider._client.chat.completions.create(
+                model=provider._model,
+                temperature=0.5,
+                max_tokens=500,
+                response_format={"type": "json_object"},
+                messages=[
+                    {"role": "system", "content": _INSIGHTS_SYSTEM},
+                    {"role": "user", "content": json.dumps(stats)},
+                ],
+            )
+            data = json.loads(resp.choices[0].message.content or "{}")
+            return {
+                "summary": str(data.get("summary", base["summary"])).strip()
+                or base["summary"],
+                "strengths": [str(x).strip() for x in (data.get("strengths") or base["strengths"]) if str(x).strip()][:3],
+                "improvements": [str(x).strip() for x in (data.get("improvements") or base["improvements"]) if str(x).strip()][:4],
+                "focus": str(data.get("focus", base["focus"])).strip() or base["focus"],
+                "stats": stats,
+                "provider": "groq",
+            }
+        except Exception:
+            pass
+    return {**base, "stats": stats, "provider": provider.name}

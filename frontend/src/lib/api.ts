@@ -14,6 +14,22 @@ export type StoredSession = SessionResult & {
   summary: SessionListItem['summary']
 }
 
+export interface Insights {
+  summary: string
+  strengths: string[]
+  improvements: string[]
+  focus: string
+  provider: string
+  stats: {
+    count: number
+    contentAvg: number | null
+    contentTrend: number | null
+    eyeContactAvg: number | null
+    fillerRateAvg: number | null
+    avgWpm: number | null
+  }
+}
+
 export interface HealthResponse {
   status: string
   service: string
@@ -107,6 +123,9 @@ export const api = {
   },
 
   getSession: (id: string) => request<StoredSession>(`/sessions/${id}`),
+
+  insights: (userId: string) =>
+    request<Insights>(`/insights?userId=${encodeURIComponent(userId)}`),
 
   deleteSession: (id: string) =>
     request<{ deleted: boolean }>(`/sessions/${id}`, { method: 'DELETE' }),

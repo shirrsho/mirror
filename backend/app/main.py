@@ -27,7 +27,13 @@ from pydantic import BaseModel
 from . import db
 from .bodylang import analyze_frame
 from .config import get_settings
-from .llm import evaluate, next_question, provider_status, reset_provider
+from .llm import (
+    evaluate,
+    next_question,
+    provider_status,
+    reset_provider,
+    summarize_history,
+)
 from .metrics import compute_metrics, metrics_to_dict
 from .transcription import transcribe_audio
 
@@ -172,6 +178,12 @@ def delete_session_endpoint(session_id: str) -> dict:
     if not ok:
         raise HTTPException(status_code=404, detail="Session not found")
     return {"deleted": True}
+
+
+@api.get("/insights")
+def insights_endpoint(userId: str) -> dict:
+    """Coach-style summary + improvement plan across a user's history."""
+    return summarize_history(db.history_stats(userId))
 
 
 @api.get("/system-status")

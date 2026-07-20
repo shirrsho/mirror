@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import TrendChart from '../components/TrendChart'
+import InsightsCard from '../components/InsightsCard'
 import DailyPerformanceChart, {
   type DailyPoint,
 } from '../components/DailyPerformanceChart'
@@ -42,6 +43,7 @@ const TYPE_FILTERS: (InterviewType | 'all')[] = [
   'all',
   'general',
   'software',
+  'cse_lecturer',
   'hr',
   'custom',
 ]
@@ -161,6 +163,9 @@ export default function HistoryScreen() {
           onChange={setPressureFilter}
         />
       </div>
+
+      {/* Coach's summary across all sessions */}
+      {items.length >= 1 && <InsightsCard />}
 
       {/* Daily performance */}
       {daily.length >= 1 && <DailyPerformanceChart points={daily} />}

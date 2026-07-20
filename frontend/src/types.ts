@@ -1,4 +1,9 @@
-export type InterviewType = 'general' | 'software' | 'hr' | 'custom'
+export type InterviewType =
+  | 'general'
+  | 'software'
+  | 'cse_lecturer'
+  | 'hr'
+  | 'custom'
 
 export type PressureLevel = 'supportive' | 'neutral' | 'cold' | 'brutal'
 
@@ -126,6 +131,7 @@ export interface SessionListItem {
 export const INTERVIEW_TYPE_LABELS: Record<InterviewType, string> = {
   general: 'General / behavioral',
   software: 'Software engineering',
+  cse_lecturer: 'CSE Lecturer (University)',
   hr: 'HR / screening',
   custom: 'Custom (from a role)',
 }
